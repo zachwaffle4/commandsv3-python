@@ -19,10 +19,18 @@ __all__ = ["command"]
 def _make_factory[**P](
     body: Callable[P, CommandBodyResult],
     name: str | None,
-    requires: Mechanism | Iterable[Mechanism],
+    requires: Mechanism | Iterable[Mechanism] | None,
 ) -> Callable[P, Command]:
     function_name = getattr(body, "__name__", repr(body))
-    fixed = (requires,) if isinstance(requires, Mechanism) else tuple(requires)
+    # None means "require nothing", even on a Mechanism method, which would
+    # otherwise require its own mechanism.
+    requires_self = requires is not None
+    if requires is None:
+        fixed: tuple[Mechanism, ...] = ()
+    elif isinstance(requires, Mechanism):
+        fixed = (requires,)
+    else:
+        fixed = tuple(requires)
 
     # After the last "<locals>" (if any): "Arm.lower" is a method of Arm, and
     # a bare "body" is nested in a function. Robot.score.<locals>.body is
@@ -40,7 +48,8 @@ def _make_factory[**P](
         if in_class and args:
             instance = args[0]
             if isinstance(instance, Mechanism):
-                requirements = (instance, *fixed)
+                if requires_self:
+                    requirements = (instance, *fixed)
                 default_name = f"{instance.name}.{function_name}"
             else:
                 default_name = f"{type(instance).__name__}.{function_name}"
@@ -60,7 +69,9 @@ def command[**P](body: Callable[P, CommandBodyResult], /) -> Callable[P, Command
 
 @overload
 def command[**P](
-    *, name: str | None = None, requires: Mechanism | Iterable[Mechanism] = ()
+    *,
+    name: str | None = None,
+    requires: Mechanism | Iterable[Mechanism] | None = (),
 ) -> Callable[[Callable[P, CommandBodyResult]], Callable[P, Command]]: ...
 
 
@@ -69,7 +80,7 @@ def command(
     /,
     *,
     name: str | None = None,
-    requires: Mechanism | Iterable[Mechanism] = (),
+    requires: Mechanism | Iterable[Mechanism] | None = (),
 ) -> Any:
     """
     Turns a function into a command factory: each call to the decorated
@@ -96,7 +107,11 @@ def command(
         a method of any other class. A function nested in another is named
         after the one it's in, as ``body`` is above.
     :param requires: one mechanism or an iterable of them. A ``Mechanism``
-        method always requires its own mechanism as well.
+        method requires its own mechanism as well, unless ``requires=None``:
+        that makes a command that requires nothing, even on a ``Mechanism``
+        method (it's still named after the mechanism). Use it for a command
+        that only reads sensors, or that only runs other commands which have
+        their own requirements.
 
     Methods and nested functions are recognized by ``__qualname__``, so a
     ``@staticmethod`` in a class is mistaken for a method: put ``@command``

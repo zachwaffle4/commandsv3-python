@@ -38,6 +38,10 @@ class Robot:
     async def nothing(self) -> None:
         pass
 
+    @command(requires=None)
+    async def nothing_at_all(self) -> None:
+        pass
+
     def score(self) -> Command:
         @command(requires=(self.intake, self.arm))
         async def body() -> None:
@@ -148,6 +152,76 @@ def test_mechanism_method_adds_extra_requirements_to_itself():
 
     assert handoff.requirements == {elevator, _SHARED_ARM}
     assert handoff.name == "Elevator.handoff"
+
+
+class Sensor(Mechanism):
+    @command(requires=None)
+    async def watch(self) -> None:
+        await yield_()
+
+    @command(name="Watch!", requires=None)
+    async def named_watch(self) -> None:
+        pass
+
+    @command(requires=())
+    async def empty_requires(self) -> None:
+        pass
+
+    @command
+    async def hold(self) -> None:
+        while True:
+            await yield_()
+
+
+def test_requires_none_on_a_mechanism_method_requires_nothing():
+    sensor = Sensor("Sensor")
+
+    watch = sensor.watch()
+
+    assert watch.requirements == frozenset()
+    assert watch.name == "Sensor.watch"
+
+
+def test_requires_none_keeps_an_explicit_name():
+    assert Sensor("Sensor").named_watch().name == "Watch!"
+
+
+def test_empty_requires_still_requires_the_mechanism():
+    sensor = Sensor("Sensor")
+
+    assert sensor.empty_requires().requirements == {sensor}
+
+
+def test_requires_none_does_not_interrupt_a_command_holding_the_mechanism(
+    scheduler,
+):
+    sensor = Sensor("Sensor")
+    hold = sensor.hold()
+    watch = sensor.watch()
+
+    scheduler.schedule(hold)
+    scheduler.run()
+    scheduler.schedule(watch)
+    scheduler.run()
+
+    assert scheduler.is_running(hold)
+    assert scheduler.is_running(watch)
+
+
+@pytest.mark.parametrize(
+    "make",
+    [
+        pytest.param(lambda: Robot().nothing_at_all(), id="other class's method"),
+        pytest.param(lambda: requires_none(), id="plain function"),
+    ],
+)
+def test_requires_none_elsewhere_is_the_same_as_requiring_nothing(make):
+    assert make().requirements == frozenset()
+
+
+@command(requires=None)
+async def requires_none() -> None:
+    pass
 
 
 def test_method_of_another_class_requires_nothing_by_default():
